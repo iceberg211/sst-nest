@@ -1,7 +1,7 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { PrismaService } from './prisma/prisma.service';
 
-export async function configureApp(app: INestApplication) {
+export function configureApp(app: INestApplication) {
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
@@ -10,5 +10,5 @@ export async function configureApp(app: INestApplication) {
     }),
   );
 
-  await app.get(PrismaService).enableShutdownHooks(app);
+  app.get(PrismaService).enableShutdownHooks(app);
 }

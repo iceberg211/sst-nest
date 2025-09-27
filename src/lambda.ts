@@ -1,23 +1,24 @@
 import serverlessExpress from '@vendia/serverless-express';
-import { Callback, Context, Handler } from 'aws-lambda';
+import type { APIGatewayProxyHandler } from 'aws-lambda';
+import type { Express } from 'express';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { configureApp } from './app.bootstrap';
 
-let cachedHandler: Handler | null = null;
+let cachedHandler: APIGatewayProxyHandler | null = null;
 
-async function bootstrapServer(): Promise<Handler> {
+async function bootstrapServer(): Promise<APIGatewayProxyHandler> {
   const app = await NestFactory.create(AppModule);
-  await configureApp(app);
+  configureApp(app);
   await app.init();
-  const expressApp = app.getHttpAdapter().getInstance();
-  return serverlessExpress({ app: expressApp });
+  const expressApp = app.getHttpAdapter().getInstance() as Express;
+  return serverlessExpress({ app: expressApp }) as APIGatewayProxyHandler;
 }
 
-export const handler: Handler = async (
-  event: unknown,
-  context: Context,
-  callback: Callback,
+export const handler: APIGatewayProxyHandler = async (
+  event,
+  context,
+  callback,
 ) => {
   cachedHandler = cachedHandler ?? (await bootstrapServer());
   return cachedHandler(event, context, callback);
