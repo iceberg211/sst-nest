@@ -14,7 +14,7 @@
 - **NestJS on Lambda**：使用 SST 的 `Api` 构造将 NestJS 编译产物打包成单个 Lambda 函数，处理 REST 请求。
 - **Aurora PostgreSQL Serverless v2**：部署一个集群，使用写端点负责事务写入，读端点负责查询；通过 SST 的 `Config.Secret` 暴露读写连接串。
 - **Prisma ORM**：使用单一 `datasource` + `directUrl` 配置读写分离，并在 Nest 中提供自定义 `PrismaService`。
-- **VPC 与网络**：单个 VPC 内设置 1 个公有子网（用于 NAT/Egress）与 3 个私有子网（用于 Lambda 与 Aurora），确保所有资源在同一网络中。
+- **VPC 与网络**：单个 VPC 内设置 1 个公有子网组（用于 NAT Gateway）与 1 个私有子网组（Lambda 与 Aurora 部署在同一层），确保所有资源在同一网络中，延迟更低。
 - **配置与密钥管理**：数据库凭据存放在 AWS Secrets Manager；通过 SST 的 `Config.Secret`/`Config.Parameter` 提供给运行时。
 
 ## 网络架构详解
@@ -43,53 +43,58 @@ SST 基于 AWS CDK 的 `ec2.Vpc` 构造会自动创建和配置以下网络资�
    - 子网自动关联到对应路由表
 
 4. **安全组**
-   - **Lambda 安全组**：在 `api-stack.ts` 中显式创建，允许所有出站流量
-   - **Aurora 安全组**：自动创建，已配置允许 Lambda 安全组访问数据库端口
-   - 安全组规则确保 Lambda 可以连接数据库，数据库不直接暴露
+   - **Lambda 安全组（LambdaSG）**：在 `api-stack.ts` 中显式创建，精确的出站规则
+     - 出站：HTTPS (TCP 443, 0.0.0.0/0) - 访问外部 API
+     - 出站：PostgreSQL (TCP 5432, RDSSG) - 访问数据库
+   - **RDS 安全组（RDSSG）**：自动创建，严格的入站规则
+     - 入站：PostgreSQL (TCP 5432, LambdaSG) - 仅允许 Lambda 访问
+   - 安全组规则确保 Lambda 可以连接数据库和外部 HTTPS 服务，数据库不直接暴露
 
 ### 网络拓扑
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                         VPC (3 AZ)                          │
-│                                                             │
-│  ┌──────────────────────────────────────────────────────┐  │
-│  │          Public Subnets (public-egress)              │  │
-│  │  ┌─────────┐  ┌─────────┐  ┌─────────┐              │  │
-│  │  │ AZ-1    │  │ AZ-2    │  │ AZ-3    │              │  │
-│  │  │ NAT GW  │  │         │  │         │              │  │
-│  │  └─────────┘  └─────────┘  └─────────┘              │  │
-│  └──────────────────────────────────────────────────────┘  │
-│          ↑ IGW ↑                                            │
-│          互联网                                              │
-│                                                             │
-│  ┌──────────────────────────────────────────────────────┐  │
-│  │    Private Subnets (lambda - PRIVATE_WITH_EGRESS)    │  │
-│  │  ┌─────────┐  ┌─────────┐  ┌─────────┐              │  │
-│  │  │ Lambda  │  │ Lambda  │  │ Lambda  │              │  │
-│  │  │ 函数     │  │ 函数     │  │ 函数     │              │  │
-│  │  └─────────┘  └─────────┘  └─────────┘              │  │
-│  └──────────────────────────────────────────────────────┘  │
-│          ↓ (通过 NAT 出站)                                   │
-│                                                             │
-│  ┌──────────────────────────────────────────────────────┐  │
-│  │    Private Subnets (data - PRIVATE_ISOLATED)         │  │
-│  │  ┌─────────┐  ┌─────────┐  ┌─────────┐              │  │
-│  │  │ Aurora  │  │ Aurora  │  │ Aurora  │              │  │
-│  │  │ Writer  │  │ Reader  │  │ Reader  │              │  │
-│  │  └─────────┘  └─────────┘  └─────────┘              │  │
-│  └──────────────────────────────────────────────────────┘  │
-│          ✗ (无互联网访问，仅 VPC 内部通信)                     │
-└─────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────┐
+│                       VPC (3 AZ)                           │
+│                                                            │
+│  ┌──────────────────────────────────────────────────┐    │
+│  │      Public Subnets (public)                     │    │
+│  │  ┌─────────┐  ┌─────────┐  ┌─────────┐          │    │
+│  │  │ AZ-1    │  │ AZ-2    │  │ AZ-3    │          │    │
+│  │  │ NAT GW  │  │         │  │         │          │    │
+│  │  └─────────┘  └─────────┘  └─────────┘          │    │
+│  └──────────────────────────────────────────────────┘    │
+│          ↑ IGW ↑                                          │
+│          互联网                                            │
+│                                                            │
+│  ┌──────────────────────────────────────────────────┐    │
+│  │  Private Subnets (private - PRIVATE_WITH_EGRESS) │    │
+│  │  ┌────────────┐  ┌────────────┐  ┌────────────┐ │    │
+│  │  │   AZ-1     │  │   AZ-2     │  │   AZ-3     │ │    │
+│  │  │            │  │            │  │            │ │    │
+│  │  │  Lambda    │  │  Lambda    │  │  Lambda    │ │    │
+│  │  │  函数       │  │  函数       │  │  函数       │ │    │
+│  │  │            │  │            │  │            │ │    │
+│  │  │  Aurora    │  │  Aurora    │  │  Aurora    │ │    │
+│  │  │  Writer    │  │  Reader    │  │  Reader    │ │    │
+│  │  │            │  │            │  │            │ │    │
+│  │  └────────────┘  └────────────┘  └────────────┘ │    │
+│  └──────────────────────────────────────────────────┘    │
+│          ↓ (Lambda 通过 NAT 出站 HTTPS)                   │
+│          ↕ (Lambda ←→ RDS 内部通信)                       │
+└────────────────────────────────────────────────────────────┘
+
+安全组规则：
+  ■ LambdaSG → 0.0.0.0/0:443 (HTTPS)
+  ■ LambdaSG → RDSSG:5432 (PostgreSQL)
+  ■ RDSSG ← LambdaSG:5432 (仅接受 Lambda 连接)
 ```
 
 ### 子网配置说明
 
 | 子网类型 | CIDR 掩码 | 用途 | 互联网访问 |
 |---------|----------|------|-----------|
-| `public-egress` | /24 | NAT Gateway、未来的 Bastion Host | 双向（IGW） |
-| `lambda` (PRIVATE_WITH_EGRESS) | /24 | Lambda 函数运行环境 | 仅出站（NAT） |
-| `data` (PRIVATE_ISOLATED) | /24 | Aurora 数据库集群 | 无 |
+| `public` | /24 | NAT Gateway、未来的 Bastion Host | 双向（IGW） |
+| `private` (PRIVATE_WITH_EGRESS) | /24 | Lambda 函数 + Aurora 数据库集群 | 仅出站（NAT） |
 
 ### 自定义配置示例
 
@@ -163,7 +168,9 @@ aws ec2 describe-security-groups --filters "Name=vpc-id,Values=<vpc-id>"
 ## 部署与环境
 
 - 通过 SST 的 `stage` 区分多环境（例如 `dev`、`staging`、`prod`）。
-- `infra/database-stack.ts` 与 `infra/api-stack.ts` 会将 Lambda 与 Aurora 放在同一 VPC，公有子网仅用于 NAT/Egress，私有子网承载 Lambda 与数据库。
+- `infra/database-stack.ts` 与 `infra/api-stack.ts` 创建两层 VPC 架构：
+  - 公有子网：仅用于 NAT Gateway 提供出站互联网访问
+  - 私有子网：Lambda 与 Aurora 部署在同一层，通过安全组隔离，内部通信延迟更低
 - 部署阶段可在 CI/CD 中串联：安装依赖 → `pnpm lint`/`pnpm test` → `pnpm prisma:migrate:deploy` → `pnpm sst:deploy`。
 
 ## 下一步

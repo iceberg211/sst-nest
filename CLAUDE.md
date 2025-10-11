@@ -97,21 +97,23 @@ pnpm sst:dev --stage dev
 基础设施定义在两个按顺序部署的栈中：
 
 1. **DatabaseStack**（`infra/database-stack.ts`）
-   - 创建跨 3 个可用区的 VPC：
-     - **public-egress** 子网：NAT 网关，用于出站互联网访问
-     - **lambda** 子网：带出口的私有子网，用于 Lambda 函数
-     - **data** 子网：隔离的私有子网，用于 Aurora 数据库
+   - 创建跨 3 个可用区的两层 VPC：
+     - **public** 子网：NAT 网关，用于出站互联网访问
+     - **private** 子网：Lambda 函数和 Aurora 数据库共享的私有子网
    - 部署 Aurora PostgreSQL Serverless v2 集群，支持自动扩缩容（ACU_2 到 ACU_16）
    - 通过 SST Config.Secret 暴露写入和只读连接 URL
    - 非生产环境启用自动暂停（空闲 15 分钟），生产环境禁用
    - 生产环境启用删除保护和 RETAIN 移除策略，开发环境为 SNAPSHOT
 
 2. **ApiStack**（`infra/api-stack.ts`）
-   - 创建 Lambda 安全组并配置数据库访问
+   - 创建 Lambda 安全组，配置精确的出站规则：
+     - 允许 HTTPS (TCP 443) 访问外部服务
+     - 允许 PostgreSQL (TCP 5432) 访问 RDS
+   - 配置 RDS 安全组，仅允许来自 Lambda 安全组的入站连接
    - 部署单个 Lambda 函数，通过 `@vendia/serverless-express` 运行整个 NestJS 应用
    - 所有 API 路由（`ANY /{proxy+}`）由 `src/lambda.handler` 处理
    - Lambda 配置：1024MB 内存，20 秒超时，Node.js 20.x
-   - 函数部署在 VPC lambda 子网中，具有数据库连接能力
+   - Lambda 和 RDS 部署在同一 private 子网中，延迟更低
 
 **入口点：** `sst.config.ts` 定义了区域（ap-southeast-1）和栈加载顺序。
 

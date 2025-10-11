@@ -8,18 +8,13 @@ export function DatabaseStack({ app, stack }: StackContext) {
     natGateways: 1,
     subnetConfiguration: [
       {
-        name: 'public-egress',
+        name: 'public',
         subnetType: ec2.SubnetType.PUBLIC,
         cidrMask: 24,
       },
       {
-        name: 'lambda',
+        name: 'private',
         subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
-        cidrMask: 24,
-      },
-      {
-        name: 'data',
-        subnetType: ec2.SubnetType.PRIVATE_ISOLATED,
         cidrMask: 24,
       },
     ],
@@ -37,23 +32,37 @@ export function DatabaseStack({ app, stack }: StackContext) {
       cluster: {
         vpc,
         vpcSubnets: {
-          subnetGroupName: 'data',
+          subnetGroupName: 'private',
         },
         deletionProtection: app.stage === 'prod',
       },
     },
   });
 
-  cluster.cdk.cluster.applyRemovalPolicy(app.stage === 'prod' ? RemovalPolicy.RETAIN : RemovalPolicy.SNAPSHOT);
+  cluster.cdk.cluster.applyRemovalPolicy(
+    app.stage === 'prod' ? RemovalPolicy.RETAIN : RemovalPolicy.SNAPSHOT,
+  );
 
   const secret = cluster.cdk.cluster.secret!;
 
-  const writerUrl = new Config.Secret(stack, 'DATABASE_WRITER_URL', `postgresql://${secret.secretValueFromJson('username')}:${secret.secretValueFromJson('password')}@${cluster.clusterEndpoint.hostname}:${cluster.clusterEndpoint.port}/${cluster.defaultDatabaseName}`);
+  const writerUrl = new Config.Secret(
+    stack,
+    'DATABASE_WRITER_URL',
+    `postgresql://${secret.secretValueFromJson('username')}:${secret.secretValueFromJson('password')}@${cluster.clusterEndpoint.hostname}:${cluster.clusterEndpoint.port}/${cluster.defaultDatabaseName}`,
+  );
 
   const readerEndpoint = cluster.cdk.cluster.clusterReadEndpoint;
-  const readerUrl = new Config.Secret(stack, 'DATABASE_READER_URL', `postgresql://${secret.secretValueFromJson('username')}:${secret.secretValueFromJson('password')}@${readerEndpoint.hostname}:${readerEndpoint.port}/${cluster.defaultDatabaseName}`);
+  const readerUrl = new Config.Secret(
+    stack,
+    'DATABASE_READER_URL',
+    `postgresql://${secret.secretValueFromJson('username')}:${secret.secretValueFromJson('password')}@${readerEndpoint.hostname}:${readerEndpoint.port}/${cluster.defaultDatabaseName}`,
+  );
 
-  const databaseName = new Config.Parameter(stack, 'DATABASE_NAME', cluster.defaultDatabaseName);
+  const databaseName = new Config.Parameter(
+    stack,
+    'DATABASE_NAME',
+    cluster.defaultDatabaseName,
+  );
 
   stack.addOutputs({
     VpcId: vpc.vpcId,
