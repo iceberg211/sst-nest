@@ -11,23 +11,9 @@ export function ApiStack({ stack }: StackContext) {
     'ApiLambdaSecurityGroup',
     {
       vpc,
-      allowAllOutbound: false,
+      allowAllOutbound: true,
       description: 'Security group for Nest Lambda handlers',
     },
-  );
-
-  // Lambda 出站规则：允许 HTTPS 访问外部服务
-  lambdaSecurityGroup.addEgressRule(
-    ec2.Peer.anyIpv4(),
-    ec2.Port.tcp(443),
-    'Allow HTTPS outbound for external API calls',
-  );
-
-  // Lambda 出站规则：允许访问 RDS PostgreSQL
-  lambdaSecurityGroup.addEgressRule(
-    cluster.cdk.cluster.connections.securityGroups[0],
-    ec2.Port.tcp(5432),
-    'Allow PostgreSQL connection to RDS',
   );
 
   // RDS 入站规则：允许来自 Lambda 的连接

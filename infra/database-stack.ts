@@ -45,24 +45,26 @@ export function DatabaseStack({ app, stack }: StackContext) {
 
   const secret = cluster.cdk.cluster.secret!;
 
-  const writerUrl = new Config.Secret(
-    stack,
-    'DATABASE_WRITER_URL',
-    `postgresql://${secret.secretValueFromJson('username')}:${secret.secretValueFromJson('password')}@${cluster.clusterEndpoint.hostname}:${cluster.clusterEndpoint.port}/${cluster.defaultDatabaseName}`,
-  );
+  const writerUrl = new Config.Parameter(stack, 'DATABASE_WRITER_URL', {
+    value: `postgresql://${secret
+      .secretValueFromJson('username')
+      .unsafeUnwrap()}:${secret
+      .secretValueFromJson('password')
+      .unsafeUnwrap()}@${cluster.clusterEndpoint.hostname}:${cluster.clusterEndpoint.port}/${cluster.defaultDatabaseName}`,
+  });
 
   const readerEndpoint = cluster.cdk.cluster.clusterReadEndpoint;
-  const readerUrl = new Config.Secret(
-    stack,
-    'DATABASE_READER_URL',
-    `postgresql://${secret.secretValueFromJson('username')}:${secret.secretValueFromJson('password')}@${readerEndpoint.hostname}:${readerEndpoint.port}/${cluster.defaultDatabaseName}`,
-  );
+  const readerUrl = new Config.Parameter(stack, 'DATABASE_READER_URL', {
+    value: `postgresql://${secret
+      .secretValueFromJson('username')
+      .unsafeUnwrap()}:${secret
+      .secretValueFromJson('password')
+      .unsafeUnwrap()}@${readerEndpoint.hostname}:${readerEndpoint.port}/${cluster.defaultDatabaseName}`,
+  });
 
-  const databaseName = new Config.Parameter(
-    stack,
-    'DATABASE_NAME',
-    cluster.defaultDatabaseName,
-  );
+  const databaseName = new Config.Parameter(stack, 'DATABASE_NAME', {
+    value: cluster.defaultDatabaseName,
+  });
 
   stack.addOutputs({
     VpcId: vpc.vpcId,
